@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>IoT Energy Monitor (HTML Simulation)</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root{
+      --bg:#0f1724;
+      --card:#0b1220;
+      --muted:#94a3b8;
+      --accent:#7c3aed;
+      --glass: rgba(255,255,255,0.03);
+    }
+    body{
+      font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      margin: 0;
+      background: linear-gradient(180deg,#071226 0%, #071a2a 100%);
+      color: #e6eef8;
+      padding: 18px;
+      box-sizing: border-box;
+    }
+    header{
+      display:flex;
+      gap:16px;
+      align-items:center;
+      margin-bottom:16px;
+    }
+    h1{ margin:0; font-size:20px; letter-spacing:0.2px; }
+    .controls{
+      margin-left:auto;
+      display:flex;
+      gap:8px;
+      align-items:center;
+    }
+    .card{
+      background:var(--card);
+      border-radius:12px;
+      padding:12px;
+      box-shadow: 0 6px 20px rgba(2,6,23,0.6);
+      border: 1px solid rgba(255,255,255,0.03);
+    }
+    .grid{
+      display:grid;
+      grid-template-columns: 320px 1fr;
+      gap:14px;
+      align-items:start;
+    }
+    .device-table{
+      width:100%;
+      border-collapse:collapse;
+    }
+    .device-table th, .device-table td{
+      text-align:left;
+      padding:6px 8px;
+      font-size:13px;
+      color:var(--muted);
+    }
+    .device-table th{ color:#cfe3ff; font-weight:600; font-size:13px; }
+    .status-row{ display:flex; gap:8px; align-items:center; margin-top:8px; }
+    button{
+      background:linear-gradient(180deg,var(--accent),#5b21b6);
+      border:none; padding:8px 12px; color:white; border-radius:8px; cursor:pointer;
+      box-shadow: 0 6px 18px rgba(124,58,237,0.18);
+      font-weight:600;
+    }
+    button.ghost{ background:transparent; border:1px solid rgba(255,255,255,0.06); color:var(--muted); box-shadow:none; }
+    .json-log{
+      width:100%;
+      height:160px;
+      background:var(--glass);
+      border-radius:8px;
+      padding:8px;
+      font-family: monospace;
+      font-size:12px;
+      overflow:auto;
+      color:#d6e7ff;
+      border:1px solid rgba(255,255,255,0.02);
+    }
+    .top-row{ display:flex; gap:12px; margin-bottom:12px; align-items:center; }
+    .big{
+      font-size:28px;
+      font-weight:700;
+      color:#fff;
+    }
+    .small-muted{ color:var(--muted); font-size:12px; }
+    .controls input[type=number]{
+      width:74px;
+      padding:6px;
+      border-radius:8px;
+      border:1px solid rgba(255,255,255,0.04);
+      background:transparent;
+      color:var(--muted);
+    }
+    footer{ margin-top:16px; color:var(--muted); font-size:13px; }
+    @media (max-width:880px){
+      .grid{ grid-template-columns: 1fr; }
+      header{ flex-direction:column; align-items:flex-start; gap:8px; }
+      .controls{ margin-left:0; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>IoT Energy Monitor — HTML Simulation</h1>
+      <div class="small-muted">Simulates device power consumption and visualizes it in real time.</div>
+    </div>
+
+    <div class="controls card">
+      <label class="small-muted" for="interval">Interval (s)</label>
+      <input id="interval" type="number" min="1" value="5" />
+      <button id="startBtn">Start</button>
+      <button id="stopBtn" class="ghost">Stop</button>
+      <button id="downloadBtn" class="ghost">Download CSV</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Left column: devices & log -->
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div class="card">
+        <div class="top-row">
+          <div>
+            <div class="small-muted">Total Power (W)</div>
+            <div id="totalPower" class="big">0.00</div>
+            <div class="small-muted" id="lastTs">--</div>
+          </div>
+        </div>
+
+        <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03);margin:10px 0">
+
+        <table class="device-table" id="deviceTable">
+          <thead>
+            <tr><th>Device</th><th>Rated (W)</th><th>Current (W)</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+
+        <div class="status-row" style="margin-top:10px;">
+          <div class="small-muted">Latest JSON output</div>
+        </div>
+        <div id="jsonLog" class="json-log" aria-live="polite"></div>
+      </div>
+
+      <div class="card">
+        <div class="small-muted">Data History (last 100 samples)</div>
+        <div style="margin-top:8px;">
+          <button id="clearBtn" class="ghost">Clear History</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right column: Chart -->
+    <div class="card">
+      <canvas id="energyChart" height="320"></canvas>
+    </div>
+  </div>
+
+  <footer>
+    <div>Devices simulated: AC (1200W), Fridge (150W), Heater (2000W), LED Lamp (10W), Laptop (65W). Values vary randomly between 40%–100% of rated.</div>
+  </footer>
+
+  <script>
+    /***** Devices definition - same as Python example *****/
+    const devices = {
+      "AC": 1200,
+      "Fridge": 150,
+      "Heater": 2000,
+      "LED Lamp": 10,
+      "Laptop": 65
+    };
+
+    /***** Settings & state *****/
+    let intervalSeconds = Number(document.getElementById('interval').value) || 5;
+    let timerId = null;
+    const maxHistory = 100;
+    const history = []; // each entry: {ts: Date, values: {device: watt,...}}
+    const labels = [];  // timestamp labels for chart
+
+    /***** DOM refs *****/
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const jsonLog = document.getElementById('jsonLog');
+    const deviceTableBody = document.querySelector('#deviceTable tbody');
+    const totalPowerEl = document.getElementById('totalPower');
+    const lastTsEl = document.getElementById('lastTs');
+    const intervalInput = document.getElementById('interval');
+
+    /***** Chart.js setup *****/
+    const ctx = document.getElementById('energyChart').getContext('2d');
+
+    // Prepare datasets - one dataset for each device
+    const deviceNames = Object.keys(devices);
+    const datasets = deviceNames.map((name, i) => ({
+      label: name,
+      data: [],
+      tension: 0.35,
+      borderWidth: 2,
+      pointRadius: 0,
+      fill: false
+      // Note: we do not manually set colors; Chart.js will pick defaults.
+    }));
+
+    const chart = new Chart(ctx, {
+      type: 'line',
+      data: { labels: [], datasets },
+      options: {
+        animation: false,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, padding: 8 } }
+        },
+        scales: {
+          x: {
+            ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 }
+          },
+          y: {
+            beginAtZero: true,
+            title: { display: true, text: 'Power (W)' }
+          }
+        }
+      }
+    });
+
+    /***** Utility: simulate reading (mirrors Python read_energy_data) *****/
+    function readEnergyData() {
+      const data = {};
+      for (const [device, watt] of Object.entries(devices)) {
+        const consumption = watt * (Math.random() * (1.0 - 0.4) + 0.4); // 0.4 to 1.0
+        data[device] = Math.round(consumption * 100) / 100;
+      }
+      return data;
+    }
+
+    /***** Update UI with new reading *****/
+    function pushReading() {
+      const sample = readEnergyData();
+      const ts = new Date();
+      history.push({ ts, values: sample });
+      if (history.length > maxHistory) history.shift();
+
+      // JSON output (like print(json.dumps(...)) in Python)
+      const jsonStr = JSON.stringify(sample);
+      jsonLog.textContent = jsonStr + "\\n" + jsonLog.textContent;
+      // Keep scroller at top for newest first
+      jsonLog.scrollTop = 0;
+
+      // Update device table
+      renderDeviceTable(sample);
+
+      // Update totals
+      const total = Object.values(sample).reduce((s, v) => s + v, 0);
+      totalPowerEl.textContent = total.toFixed(2) + ' W';
+      lastTsEl.textContent = ts.toLocaleString();
+
+      // Update chart data
+      const label = ts.toLocaleTimeString();
+      chart.data.labels.push(label);
+      deviceNames.forEach((name, i) => {
+        chart.data.datasets[i].data.push(sample[name]);
+        if (chart.data.datasets[i].data.length > maxHistory) {
+          chart.data.datasets[i].data.shift();
+        }
+      });
+      if (chart.data.labels.length > maxHistory) chart.data.labels.shift();
+      chart.update('none'); // no animation
+    }
+
+    /***** Render device table with latest sample (or zeros) *****/
+    function renderDeviceTable(sample = null) {
+      const current = sample || Object.fromEntries(deviceNames.map(name => [name, 0]));
+      deviceTableBody.innerHTML = '';
+      deviceNames.forEach(name => {
+        const tr = document.createElement('tr');
+        const rated = devices[name];
+        tr.innerHTML = `
+          <td style="color:#cfe3ff;font-weight:600">${name}</td>
+          <td>${rated} W</td>
+          <td>${current[name].toFixed(2)} W</td>
+        `;
+        deviceTableBody.appendChild(tr);
+      });
+    }
+
+    /***** Controls *****/
+    function startSimulation() {
+      if (timerId) return;
+      intervalSeconds = Number(intervalInput.value) || 5;
+      // run one immediately, then set interval
+      pushReading();
+      timerId = setInterval(pushReading, intervalSeconds * 1000);
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+    }
+    function stopSimulation() {
+      if (!timerId) return;
+      clearInterval(timerId);
+      timerId = null;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+    }
+    function clearHistory() {
+      history.length = 0;
+      chart.data.labels = [];
+      chart.data.datasets.forEach(d => d.data = []);
+      jsonLog.textContent = '';
+      renderDeviceTable();
+      totalPowerEl.textContent = '0.00';
+      lastTsEl.textContent = '--';
+      chart.update();
+    }
+
+    function downloadCSV() {
+      if (history.length === 0) {
+        alert('No data to download.');
+        return;
+      }
+      // header
+      const hdr = ['timestamp', ...deviceNames];
+      const rows = history.map(entry => {
+        const ts = entry.ts.toISOString();
+        const vals = deviceNames.map(n => entry.values[n]);
+        return [ts, ...vals].join(',');
+      });
+      const csv = [hdr.join(','), ...rows].join('\\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'energy_history.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    /***** Wire events *****/
+    startBtn.addEventListener('click', startSimulation);
+    stopBtn.addEventListener('click', stopSimulation);
+    clearBtn.addEventListener('click', clearHistory);
+    downloadBtn.addEventListener('click', downloadCSV);
+
+    // Allow changing interval (s) when stopped. If running, restarting with new interval.
+    intervalInput.addEventListener('change', () => {
+      intervalSeconds = Number(intervalInput.value) || 5;
+      if (timerId) {
+        stopSimulation();
+        startSimulation();
+      }
+    });
+
+    // Initialize UI state
+    renderDeviceTable();
+    stopBtn.disabled = true;
+
+    // Optional: auto-start the sim (comment this out if you prefer manual start)
+    // startSimulation();
+  </script>
+</body>
+</html>

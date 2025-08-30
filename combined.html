@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>IoT Energy Monitor + Suggestions</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --muted:#94a3b8; --accent:#7c3aed; --glass: rgba(255,255,255,0.03);
+    }
+    body{ font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      margin:0; background:linear-gradient(180deg,#071226 0%, #071a2a 100%); color:#e6eef8; padding:18px; box-sizing:border-box; }
+    header{ display:flex; gap:16px; align-items:center; margin-bottom:16px; }
+    h1{ margin:0; font-size:20px; letter-spacing:0.2px; }
+    .controls{ margin-left:auto; display:flex; gap:8px; align-items:center; }
+    .card{ background:var(--card); border-radius:12px; padding:12px; box-shadow:0 6px 20px rgba(2,6,23,0.6);
+      border:1px solid rgba(255,255,255,0.03); }
+    .grid{ display:grid; grid-template-columns: 320px 1fr; gap:14px; align-items:start; }
+    table{ width:100%; border-collapse:collapse; }
+    th, td{ text-align:left; padding:6px 8px; font-size:13px; color:var(--muted); }
+    th{ color:#cfe3ff; font-weight:600; font-size:13px; }
+    button{ background:linear-gradient(180deg,var(--accent),#5b21b6); border:none; padding:8px 12px; color:white;
+      border-radius:8px; cursor:pointer; box-shadow:0 6px 18px rgba(124,58,237,0.18); font-weight:600; }
+    button.ghost{ background:transparent; border:1px solid rgba(255,255,255,0.06); color:var(--muted); box-shadow:none; }
+    input[type=number], select{ width:100%; padding:6px; border-radius:8px; border:1px solid rgba(255,255,255,0.04);
+      background:transparent; color:var(--muted); }
+    .json-log{ width:100%; height:140px; background:var(--glass); border-radius:8px; padding:8px; font-family:monospace;
+      font-size:12px; overflow:auto; color:#d6e7ff; border:1px solid rgba(255,255,255,0.02); }
+    .big{ font-size:26px; font-weight:700; color:#fff; }
+    .small-muted{ color:var(--muted); font-size:12px; }
+    footer{ margin-top:16px; color:var(--muted); font-size:13px; }
+    ul{ margin:6px 0 0 18px; }
+    @media (max-width:880px){ .grid{ grid-template-columns: 1fr; } header{ flex-direction:column; align-items:flex-start; gap:8px; }
+      .controls{ margin-left:0; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>IoT Energy Monitor + Suggestions</h1>
+      <div class="small-muted">Simulates device power consumption, visualizes in real time, and provides energy tips.</div>
+    </div>
+    <div class="controls card">
+      <label class="small-muted" for="interval">Interval (s)</label>
+      <input id="interval" type="number" min="1" value="5" />
+      <button id="startBtn">Start</button>
+      <button id="stopBtn" class="ghost">Stop</button>
+      <button id="downloadBtn" class="ghost">Download CSV</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <!-- Left column -->
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <!-- Power & table -->
+      <div class="card">
+        <div>
+          <div class="small-muted">Total Power (W)</div>
+          <div id="totalPower" class="big">0.00</div>
+          <div class="small-muted" id="lastTs">--</div>
+        </div>
+        <hr style="border:0;border-top:1px solid rgba(255,255,255,0.03);margin:10px 0">
+        <table id="deviceTable"><thead>
+          <tr><th>Device</th><th>Rated (W)</th><th>Current (W)</th></tr></thead><tbody></tbody></table>
+        <div class="small-muted" style="margin-top:8px;">Latest JSON output</div>
+        <div id="jsonLog" class="json-log"></div>
+      </div>
+
+      <!-- History -->
+      <div class="card">
+        <div class="small-muted">Data History (last 100 samples)</div>
+        <button id="clearBtn" class="ghost" style="margin-top:6px;">Clear History</button>
+      </div>
+
+      <!-- Suggestions -->
+      <div class="card">
+        <h3 style="margin-top:0;font-size:15px;">Energy Suggestions</h3>
+        <div id="suggestionsAuto" class="small-muted">Run simulation to see tips for active devices.</div>
+        <hr style="border:0;border-top:1px solid rgba(255,255,255,0.06);margin:10px 0">
+        <form id="suggestForm">
+          <label class="small-muted">Manual Check</label>
+          <select id="device">
+            <option>AC</option><option>Fridge</option><option>Lamp</option>
+            <option>Heater</option><option>Laptop</option><option>Other</option>
+          </select>
+          <input id="usage" type="number" min="0" value="0"/>
+          <button type="submit">Get Suggestions</button>
+        </form>
+        <div id="manualResult" style="margin-top:8px"></div>
+      </div>
+    </div>
+
+    <!-- Right column: chart -->
+    <div class="card"><canvas id="energyChart" height="320"></canvas></div>
+  </div>
+
+  <footer>
+    Devices simulated: AC (1200W), Fridge (150W), Heater (2000W), LED Lamp (10W), Laptop (65W). Values vary 40%–100% of rated.
+  </footer>
+
+  <script>
+    /* Devices */
+    const devices = {"AC":1200,"Fridge":150,"Heater":2000,"LED Lamp":10,"Laptop":65};
+    const deviceNames = Object.keys(devices);
+    let intervalSeconds = 5, timerId=null, history=[], maxHistory=100;
+
+    /* DOM */
+    const deviceTableBody=document.querySelector('#deviceTable tbody'),
+          totalPowerEl=document.getElementById('totalPower'),
+          lastTsEl=document.getElementById('lastTs'),
+          jsonLog=document.getElementById('jsonLog'),
+          startBtn=document.getElementById('startBtn'),
+          stopBtn=document.getElementById('stopBtn'),
+          clearBtn=document.getElementById('clearBtn'),
+          downloadBtn=document.getElementById('downloadBtn'),
+          intervalInput=document.getElementById('interval'),
+          suggestionsAuto=document.getElementById('suggestionsAuto');
+
+    /* Chart.js */
+    const chart=new Chart(document.getElementById('energyChart').getContext('2d'),{
+      type:'line',
+      data:{labels:[],datasets:deviceNames.map(name=>({label:name,data:[],tension:0.35,borderWidth:2,pointRadius:0}))},
+      options:{animation:false,maintainAspectRatio:false,
+        plugins:{legend:{position:'top',labels:{boxWidth:12,padding:8}}},
+        scales:{x:{ticks:{maxRotation:0,autoSkip:true,maxTicksLimit:8}},y:{beginAtZero:true,title:{display:true,text:'Power (W)'}}}
+      }});
+
+    /* Suggestion logic */
+    function suggest(device, usage){
+      const tips=[];
+      if(device==="AC"&&usage>1000) tips.push("Switch off AC during 2–4 AM for savings.");
+      if(device==="Fridge"&&usage>180) tips.push("Consider upgrading to a 5-star fridge.");
+      if(device==="Lamp"&&usage>60) tips.push("Replace incandescent with LED.");
+      return tips;
+    }
+
+    /* Simulate reading */
+    function readEnergyData(){
+      const d={}; for(const [dev,w] of Object.entries(devices)){
+        d[dev]=+(w*(Math.random()*0.6+0.4)).toFixed(2);
+      } return d;
+    }
+
+    function pushReading(){
+      const sample=readEnergyData(), ts=new Date();
+      history.push({ts,values:sample}); if(history.length>maxHistory)history.shift();
+
+      // JSON log
+      jsonLog.textContent=JSON.stringify(sample)+"\n"+jsonLog.textContent;
+      jsonLog.scrollTop=0;
+
+      // Table
+      deviceTableBody.innerHTML="";
+      let total=0; deviceNames.forEach(name=>{
+        const tr=document.createElement('tr');
+        total+=sample[name];
+        tr.innerHTML=`<td style="color:#cfe3ff;font-weight:600">${name}</td><td>${devices[name]} W</td><td>${sample[name].toFixed(2)} W</td>`;
+        deviceTableBody.appendChild(tr);
+      });
+      totalPowerEl.textContent=total.toFixed(2)+' W';
+      lastTsEl.textContent=ts.toLocaleString();
+
+      // Chart
+      chart.data.labels.push(ts.toLocaleTimeString());
+      deviceNames.forEach((n,i)=>{chart.data.datasets[i].data.push(sample[n]);
+        if(chart.data.datasets[i].data.length>maxHistory)chart.data.datasets[i].data.shift();});
+      if(chart.data.labels.length>maxHistory) chart.data.labels.shift();
+      chart.update('none');
+
+      // Auto suggestions
+      let sugHTML="";
+      for(const [d,u] of Object.entries(sample)){
+        const tips=suggest(d,u);
+        if(tips.length) sugHTML+=`<div style="margin-top:6px"><b>${d} (${u}W)</b><ul>`+
+          tips.map(t=>`<li>${t}</li>`).join("")+"</ul></div>";
+      }
+      suggestionsAuto.innerHTML=sugHTML||"No suggestions for current usage.";
+    }
+
+    /* Controls */
+    function startSimulation(){ if(timerId) return;
+      intervalSeconds=Number(intervalInput.value)||5; pushReading();
+      timerId=setInterval(pushReading,intervalSeconds*1000);
+      startBtn.disabled=true; stopBtn.disabled=false; }
+    function stopSimulation(){ if(!timerId)return; clearInterval(timerId); timerId=null;
+      startBtn.disabled=false; stopBtn.disabled=true; }
+    function clearHistory(){ history=[]; chart.data.labels=[]; chart.data.datasets.forEach(d=>d.data=[]);
+      jsonLog.textContent=''; totalPowerEl.textContent='0.00'; lastTsEl.textContent='--'; chart.update();
+      deviceTableBody.innerHTML=""; suggestionsAuto.innerHTML="Run simulation to see tips."; }
+
+    function downloadCSV(){
+      if(!history.length){alert("No data to download."); return;}
+      const hdr=['timestamp',...deviceNames];
+      const rows=history.map(e=>[e.ts.toISOString(),...deviceNames.map(n=>e.values[n])].join(','));
+      const csv=[hdr.join(','),...rows].join('\n');
+      const blob=new Blob([csv],{type:'text/csv'});
+      const url=URL.createObjectURL(blob); const a=document.createElement('a');
+      a.href=url; a.download='energy_history.csv'; a.click(); URL.revokeObjectURL(url);
+    }
+
+    startBtn.onclick=startSimulation; stopBtn.onclick=stopSimulation;
+    clearBtn.onclick=clearHistory; downloadBtn.onclick=downloadCSV;
+    intervalInput.onchange=()=>{ if(timerId){stopSimulation();startSimulation();} };
+
+    // Manual suggestion form
+    document.getElementById('suggestForm').addEventListener('submit',e=>{
+      e.preventDefault();
+      const d=document.getElementById('device').value;
+      const u=+document.getElementById('usage').value;
+      const tips=suggest(d,u);
+      document.getElementById('manualResult').innerHTML=
+        tips.length?("<b>Suggestions:</b><ul>"+tips.map(t=>"<li>"+t+"</li>").join("")+"</ul>")
+                   :"<span class='small-muted'>No suggestions for this input.</span>";
+    });
+
+    // Init
+    stopBtn.disabled=true;
+  </script>
+</body>
+</html>

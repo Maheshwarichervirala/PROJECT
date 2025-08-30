@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Smart Energy Dashboard</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body>
+  <h2>Energy Usage (Watts)</h2>
+  <canvas id="usageChart"></canvas>
+  <script>
+    async function fetchData() {
+      const res = await fetch('/api/usage');
+      const data = await res.json();
+      const ctx = document.getElementById('usageChart');
+      new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: Object.keys(data),
+          datasets: [{ label: 'Usage', data: Object.values(data) }]
+        }
+      });
+    }
+    fetchData();
+  </script>
+</body>
+</html>
